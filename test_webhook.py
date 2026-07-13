@@ -11,14 +11,14 @@ url = "https://old-houses-drum.loca.lt/orders/webhooks/paystack"
 secret_key = "sk_test_cadc0e71ff8645a04f575904c14118de7f9d710d"
 
 # The raw JSON data string Paystack would send
-payload = '{"event": "charge.success", "data": {"reference": "test-ref", "amount": 3000}}'
+payload = '{"event": "charge.success", "data": {"reference": "tywzu08knl", "amount": 3000}}'
 payload_bytes = bytes(payload, 'utf-8')
 
 # Compute the exact signature hash your FastAPI code is looking for
 computed_sig = hmac.new(
     bytes(secret_key, 'utf-8'),
     msg=payload_bytes,
-    digestmod=hashlib.sha256
+    digestmod=hashlib.sha512
 ).hexdigest()
 
 # Set up the headers, including the bypass header for localtunnel

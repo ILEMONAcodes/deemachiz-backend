@@ -18,14 +18,14 @@ class Order(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="user.id", index=True)
     
-    # Store the exact total calculated at checkout execution time
+
+    paystack_reference: Optional[str] = Field(default=None, index=True)
+    
     total_amount: Decimal = Field(max_digits=10, decimal_places=2)
     status: OrderStatus = Field(default=OrderStatus.PENDING)
     
-    
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
 
     items: List["OrderItem"] = Relationship(back_populates="order", cascade_delete=True)
 

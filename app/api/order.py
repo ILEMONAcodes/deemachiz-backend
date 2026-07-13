@@ -41,8 +41,8 @@ async def place_order(
     )
     
     # 💡 FIX: Save the reference directly to the order record so the webhook or fallback can look it up later!
-    if hasattr(new_order, "payment_reference"):
-        new_order.payment_reference = payment_data["reference"]
+    if hasattr(new_order, "paystack_reference"):
+        new_order.paystack_reference = payment_data["reference"]
         session.add(new_order)
         session.commit()
         session.refresh(new_order)
@@ -205,7 +205,7 @@ async def paystack_webhook(
             
         # Fallback query if metadata wasn't passed but you have the DB column
         if not order:
-            statement = select(Order).where(getattr(Order, "payment_reference") == reference)
+            statement = select(Order).where(getattr(Order, "paystack_reference") == reference)
             order = session.exec(statement).first()
         
         if order:
@@ -216,10 +216,10 @@ async def paystack_webhook(
             
             # Update order status to PAID
             order.status = "PAID"
-            
-            if hasattr(order, "payment_reference"):
-                setattr(order, "payment_reference", reference)
-                
+
+            if hasattr(order, "paystack_reference"):
+                setattr(order, "paystack_reference", reference)
+
             session.add(order)
             session.commit()
             print(f"INFO: Order {order.id} successfully updated to PAID.")
