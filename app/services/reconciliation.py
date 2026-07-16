@@ -38,7 +38,7 @@ async def reconcile_pending_orders(session_factory):
                         if paystack_status == "success":
                             # 1. Update order status to PAID
                             order.status = OrderStatus.PAID
-                            session.add(order)
+                            session.add(order) 
                             
                             # 2. Clear the user's volatile cart items since checkout succeeded
                             session.query(CartItem).filter(CartItem.cart_id == order.user_id).delete()

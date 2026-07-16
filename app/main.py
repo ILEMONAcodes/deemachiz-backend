@@ -1,18 +1,32 @@
 from contextlib import asynccontextmanager
+import asyncio
 from fastapi import FastAPI
 from app.models.user import User
 from app.api.auth import router as auth_router
 from app.api.products import router as product_router
 from app.api.cart import router as cart_router
 from app.api.order import router as order_router
-
+from app.core.tasks import start_reconciliation_scheduler
 from app.db import init_db
 
 
+
+
+background_tasks = set()
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()  
+
+    print ("initialing database tables")
+    init_db()
+
+    task = asyncio.create_task(start_reconciliation_scheduler(interval_seconds=60))
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
+  
     yield  
+
+    task.cancel()
 
 app = FastAPI(
     title="DEEMACHIZ BEDDINGS API",
