@@ -17,8 +17,8 @@ background_tasks = set()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
-    print ("initialing database tables")
-    init_db()
+    # print ("initialing database tables")
+    # init_db()
 
     task = asyncio.create_task(start_reconciliation_scheduler(interval_seconds=60))
     background_tasks.add(task)

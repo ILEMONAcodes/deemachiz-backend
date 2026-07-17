@@ -16,6 +16,9 @@ from app.services.notification import notification_manager
 import json
 import asyncio
 from fastapi.responses import StreamingResponse
+from sse_starlette import EventSourceResponse
+from app.core.events import order_event_manager
+
 
 
 router = APIRouter(prefix="/orders", tags=["Order Management"])
@@ -236,6 +239,9 @@ async def paystack_webhook(
                 user_id=order.user_id,
                 data={"order_id": order.id, "status": "PAID"}
             )
+
+
+            await order_event_manager.notify(order.id, "PAID")
             
             return {"status": "success", "message": "Order updated to PAID and cart cleared"}
         
@@ -259,6 +265,10 @@ async def paystack_webhook(
                     user_id=order.user_id,
                     data={"order_id": order.id, "status": "FAILED"}
                 )
+
+
+                await order_event_manager.notify(order.id, "FAILED")
+                
 
                 return {"status": "success", "message": "Order updated to FAILED"}
             
@@ -288,3 +298,35 @@ async def stream_order_updates(
             await notification_manager.unsubscribe(current_user.id, user_queue)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+@router.get("/{order_id}/stream")
+async def stream_order_status(order_id: int):
+    """
+    Server-Sent Events endpoint that streams payment status updates for a specific order.
+    """
+    async def event_generator():
+        # 1. Subscribe to updates for this specific order
+        queue = order_event_manager.subscribe(order_id)
+        
+        try:
+            while True:
+                # 2. Wait until someone calls order_event_manager.notify(order_id, status)
+                status_update = await queue.get()
+                
+                # 3. Yield the SSE formatted payload
+                yield {
+                    "event": "payment_update",
+                    "data": status_update
+                }
+                
+                # If the status is final (PAID or FAILED), break the loop and close stream
+                if status_update in ["PAID", "FAILED"]:
+                    break
+                    
+        except asyncio.CancelledError:
+            # Clean up if the client disconnects or navigates away
+            pass
+        finally:
+            order_event_manager.unsubscribe(order_id, queue)
+
+    return EventSourceResponse(event_generator())

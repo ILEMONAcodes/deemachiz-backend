@@ -4,6 +4,7 @@ from fastapi import logger
 from app.models.order import Order, OrderStatus
 from app.models.cart import CartItem
 from app.config import settings
+from app.core.events import order_event_manager
 
 async def reconcile_pending_orders(session_factory):
     """
@@ -43,12 +44,15 @@ async def reconcile_pending_orders(session_factory):
                             # 2. Clear the user's volatile cart items since checkout succeeded
                             session.query(CartItem).filter(CartItem.cart_id == order.user_id).delete()
                             print(f"Reconciliation: Recovered successful order #{order.id} and cleared cart.")
+
+                            await order_event_manager.notify(order.id, "PAID")
                             
                         elif paystack_status in ["failed", "abandoned"]:
                             # If Paystack explicitly says it failed, mark it failed to free items
                             order.status = OrderStatus.FAILED
                             session.add(order)
                             print(f"Reconciliation: Closed failed transaction for order #{order.id}.")
+                            await order_event_manager.notify(order.id, "FAILED")
                             
                 except httpx.RequestError as exc:
                     print(f"Reconciliation link failed for order #{order.id}: {exc}")
