@@ -5,7 +5,7 @@ from sqlmodel import Session
 from app.db import get_session
 from app.schemas.product import ProductCreate, ProductResponse
 from app.services.product import create_product, get_all_products, get_product_by_id
-from app.services.auth import get_current_user
+from app.services.auth import get_current_admin
 from app.models.user import User
 
 router = APIRouter(prefix="/products", tags=["Product Catalog"])
@@ -38,16 +38,9 @@ def read_product(product_id: int, session: Session = Depends(get_session)):
 def add_product(
     product_in: ProductCreate,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
+    _current_admin: User = Depends(get_current_admin)
 ):
     """
-    Restricted endpoint allowing Admins to stock the shelves with new bedding options.
+    Add a new luxury bedding item to the catalog. Only accessible by admin users.
     """
-    # Role-Based Access Control Gate
-    if current_user.role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access Denied. Only administration staff can alter product catalog details."
-        )
-    
     return create_product(session, product_in)

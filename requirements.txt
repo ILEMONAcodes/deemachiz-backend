@@ -6,3 +6,5 @@ python-jose[cryptography]
 passlib[bcrypt]
 python-dotenv
 sse-starlette
+slowapi
+alembic

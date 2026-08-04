@@ -9,7 +9,11 @@ from app.api.order import router as order_router
 from app.core.tasks import start_reconciliation_scheduler
 from app.db import init_db
 
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
+from app.core.rate_limiter import limiter
 
 
 background_tasks = set()
@@ -35,6 +39,9 @@ app = FastAPI(
     lifespan=lifespan
 
 )
+
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.include_router(auth_router)
 app.include_router(product_router)

@@ -22,6 +22,7 @@ class OrderResponse(BaseModel):
     total_amount: Decimal
     status: OrderStatus
     created_at: datetime
+    payment_expires_at: Optional[datetime] = None
     items: List[OrderItemResponse]
 
 

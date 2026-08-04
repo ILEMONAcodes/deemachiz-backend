@@ -57,6 +57,7 @@ async def place_order(
         total_amount=new_order.total_amount,
         status=new_order.status,
         created_at=new_order.created_at,
+        payment_expires_at=new_order.payment_expires_at,
         items=new_order.items,
         # Hand these vital tokens back to your mobile app frontend teammate:
         payment_url=payment_data["authorization_url"],
@@ -186,7 +187,7 @@ async def paystack_webhook(
         digestmod=hashlib.sha512
     ).hexdigest()
     
-    if computed_signature != x_paystack_signature:
+    if not hmac.compare_digest(computed_signature, x_paystack_signature):
         raise HTTPException(status_code=401, detail="Invalid webhook signature")
         
     # 3. Parse the data event if verified
@@ -213,12 +214,12 @@ async def paystack_webhook(
         
         if order:
             # Idempotency safety check
-            if order.status == "PAID":
+            if order.status == OrderStatus.PAID:
                 print(f"INFO: Order {order.id} was already marked as PAID. Ignoring duplicate webhook.")
                 return {"status": "success", "message": f"Order {order.id} already processed."}
             
             # Update order status to PAID
-            order.status = "PAID"
+            order.status = OrderStatus.PAID
 
             if hasattr(order, "paystack_reference"):
                 setattr(order, "paystack_reference", reference)
@@ -256,8 +257,8 @@ async def paystack_webhook(
         
         if order_id:
             order = session.get(Order, int(order_id))
-            if order and order.status != "PAID":
-                order.status = "FAILED"
+            if order and order.status != OrderStatus.PAID:
+                order.status = OrderStatus.FAILED
                 session.add(order)
                 session.commit()
                 print(f"ERROR: Order {order.id} marked as FAILED due to failed payment.")
@@ -300,10 +301,25 @@ async def stream_order_updates(
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 @router.get("/{order_id}/stream")
-async def stream_order_status(order_id: int):
+async def stream_order_status(
+    order_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
     """
     Server-Sent Events endpoint that streams payment status updates for a specific order.
     """
+    order = session.get(Order, order_id)
+
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order.user_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Not authorized to view this order's updates",
+        )
+
     async def event_generator():
         # 1. Subscribe to updates for this specific order
         queue = order_event_manager.subscribe(order_id)

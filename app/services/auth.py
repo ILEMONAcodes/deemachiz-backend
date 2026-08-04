@@ -109,22 +109,23 @@ def get_current_user(session:Session = Depends(get_session), token: str = Depend
     if user is None:
         raise credentials_exception
 
+    if not user.is_active:
+        raise credentials_exception
+
     return user
 
-
-async def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
+def get_current_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
     """
-    Security dependency that wraps get_current_user.
-    Aborts execution immediately if the authenticated user lacks administrative roles.
+    Allow the request only when the authenticated user has the admin role.
     """
-    # Adjust this attribute checking syntax to match whatever boolean column 
-    # you use on your User model (e.g., current_user.is_admin or current_user.role == "admin")
-    if not getattr(current_user, "is_admin", False):
+    if current_user.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied. Administrative privileges are required to perform this operation."
+            detail="Access denied. Administrative privileges are required.",
         )
-    return current_user
 
+    return current_user
 
 

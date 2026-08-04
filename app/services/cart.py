@@ -31,6 +31,14 @@ def add_item_to_cart(session: Session, user_id: int, product_id: int, quantity: 
             detail="Cannot add item to cart. The specified product does not exist."
 
         )
+   
+
+    if not product.is_available:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This product is currently unavailable.",
+    )
+
     cart = get_or_create_cart(session, user_id)
 
     # Check if the exact product is already in this cart
@@ -41,11 +49,22 @@ def add_item_to_cart(session: Session, user_id: int, product_id: int, quantity: 
     )
     existing_item = session.exec(item_statement).first()
     
+    final_quantity = quantity
+
     if existing_item:
-        existing_item.quantity += quantity
+        final_quantity = existing_item.quantity + quantity
+
+    if final_quantity > product.stock_quantity:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Requested quantity exceeds available stock.",
+        )
+
+    if existing_item:
+        existing_item.quantity = final_quantity
         session.add(existing_item)
     else:
-        new_item = CartItem(cart_id=cart.id, product_id=product_id, quantity=quantity)
+        new_item = CartItem(cart_id=cart.id, product_id=product_id, quantity= final_quantity)
         session.add(new_item)
 
     session.commit()

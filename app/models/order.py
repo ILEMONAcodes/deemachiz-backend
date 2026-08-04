@@ -13,6 +13,7 @@ class OrderStatus(str, Enum):
     DELIVERED = "delivered"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    EXPIRED = "expired"
 
 class Order(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -20,6 +21,7 @@ class Order(SQLModel, table=True):
     
 
     paystack_reference: Optional[str] = Field(default=None, index=True)
+    payment_expires_at: Optional[datetime] = Field(default=None, index=True)
     
     total_amount: Decimal = Field(max_digits=10, decimal_places=2)
     status: OrderStatus = Field(default=OrderStatus.PENDING)
