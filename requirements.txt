@@ -2,9 +2,12 @@ fastapi
 uvicorn[standard]
 sqlmodel
 psycopg2-binary
-python-jose[cryptography]
-passlib[bcrypt]
+pyjwt[crypto]
+pwdlib[bcrypt]
 python-dotenv
 sse-starlette
 slowapi
 alembic
+httpx
+pydantic-settings
+email-validator

@@ -10,6 +10,7 @@ from app.models.user import User
 from app.schemas.user import UserCreate
 from pwdlib.hashers.bcrypt import BcryptHasher
 from app.schemas.user import UserCreate,UserLogin
+from app.config import settings
 
 
 
@@ -61,8 +62,8 @@ def authenticate_user(session: Session, username_or_email: str, password: str) -
 
 
 # Security configurations
-SECRET_KEY = "SUPER_SECRET_COMPLEX_KEY_CHANGE_THIS_IN_PRODUCTION"
-ALGORITHM = "HS256"
+SECRET_KEY = settings.JWT_SECRET_KEY
+ALGORITHM = settings.JWT_ALGORITHM
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login") 
@@ -127,5 +128,3 @@ def get_current_admin(
         )
 
     return current_user
-
-
