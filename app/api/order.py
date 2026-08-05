@@ -18,6 +18,7 @@ import asyncio
 from fastapi.responses import StreamingResponse
 from sse_starlette import EventSourceResponse
 from app.core.events import order_event_manager
+from app.services.order import checkout_cart, release_pending_order_reservation
 
 
 
@@ -103,11 +104,11 @@ async def cancel_order(
             status_code=400, 
             detail=f"Cannot cancel order in {order.status} state. Only PENDING orders can be cancelled."
         )
-        
-    order.status = OrderStatus.CANCELLED
-    session.add(order)
-    session.commit()
-    session.refresh(order)
+
+    # Restores reserved stock AND transitions the order to CANCELLED
+    order = release_pending_order_reservation(
+        session, order_id=order_id, next_status=OrderStatus.CANCELLED
+    )
     
     print(f"INFO: Order {order.id} was manually cancelled by user {current_user.id}.")
     
@@ -254,27 +255,23 @@ async def paystack_webhook(
         data = event_data.get("data", {})
         metadata = data.get("metadata") or {}
         order_id = metadata.get("order_id")
-        
+
         if order_id:
-            order = session.get(Order, int(order_id))
-            if order and order.status != OrderStatus.PAID:
-                order.status = OrderStatus.FAILED
-                session.add(order)
-                session.commit()
+            order = release_pending_order_reservation(
+                session, order_id=int(order_id), next_status=OrderStatus.FAILED
+            )
+            if order and order.status == OrderStatus.FAILED:
                 print(f"ERROR: Order {order.id} marked as FAILED due to failed payment.")
                 await notification_manager.broadcast_to_user(
                     user_id=order.user_id,
                     data={"order_id": order.id, "status": "FAILED"}
                 )
 
-
                 await order_event_manager.notify(order.id, "FAILED")
-                
 
                 return {"status": "success", "message": "Order updated to FAILED"}
-            
-    return {"status": "ignored"}
 
+    return {"status": "ignored"}
 
 @router.get("/stream")
 async def stream_order_updates(
