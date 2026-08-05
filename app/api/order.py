@@ -10,7 +10,7 @@ from app.services.cart import get_or_create_cart
 from app.models.user import User
 from app.schemas.order import OrderResponse, OrderStatusUpdate
 from app.services.auth import get_current_user, get_current_admin
-from app.services.order import checkout_cart
+from app.services.order import checkout_cart, release_pending_order_reservation
 from app.services.payment import initialize_paystack_transaction
 from app.services.notification import notification_manager
 import json
@@ -18,7 +18,6 @@ import asyncio
 from fastapi.responses import StreamingResponse
 from sse_starlette import EventSourceResponse
 from app.core.events import order_event_manager
-from app.services.order import checkout_cart, release_pending_order_reservation
 
 
 
@@ -117,6 +116,8 @@ async def cancel_order(
         user_id=order.user_id,
         data={"order_id": order.id, "status": "CANCELLED"}
     )
+
+    await order_event_manager.notify(order.id, "CANCELLED")
     
     return order
 
@@ -140,7 +141,7 @@ async def update_order_status(
     new_status = payload.status
     
     # Strict Business Logic Finite State Machine guards:
-    if old_status == OrderStatus.CANCELLED or old_status == OrderStatus.FAILED:
+    if old_status in (OrderStatus.CANCELLED, OrderStatus.FAILED, OrderStatus.EXPIRED):
         raise HTTPException(
             status_code=400, 
             detail=f"Terminal state mutation error. Cannot modify an order that is already {old_status}."
@@ -152,11 +153,26 @@ async def update_order_status(
             detail="Order can only transition to PAID from a PENDING state."
         )
 
-    # Everything checks out, commit the status transition mutation
-    order.status = new_status
-    session.add(order)
-    session.commit()
-    session.refresh(order)
+    # Release states: these must go through the reservation-release path so
+    # reserved stock is actually returned to inventory, not just marked terminal.
+    RELEASE_STATES = {OrderStatus.FAILED, OrderStatus.CANCELLED, OrderStatus.EXPIRED}
+
+    if new_status in RELEASE_STATES:
+        if old_status != OrderStatus.PENDING:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot move order from {old_status} to {new_status}. "
+                       f"Only PENDING orders can be released to {new_status}."
+            )
+        order = release_pending_order_reservation(
+            session, order_id=order_id, next_status=new_status
+        )
+    else:
+        # Normal fulfillment pipeline transition, no stock impact
+        order.status = new_status
+        session.add(order)
+        session.commit()
+        session.refresh(order)
     
     print(f"INFO: Status change for order {order.id} executed by admin user {current_admin.id}: {old_status} -> {new_status}.")
     
@@ -165,6 +181,11 @@ async def update_order_status(
         user_id=order.user_id,
         data={"order_id": order.id, "status": new_status}
     )
+
+    # Also notify the per-order SSE stream if this was a terminal release state,
+    # so any client watching stream_order_status() closes out correctly.
+    if new_status in RELEASE_STATES:
+        await order_event_manager.notify(order.id, new_status.value)
     
     return order
 
@@ -332,8 +353,8 @@ async def stream_order_status(
                     "data": status_update
                 }
                 
-                # If the status is final (PAID or FAILED), break the loop and close stream
-                if status_update in ["PAID", "FAILED"]:
+                # If the status is final (PAID, FAILED, or EXPIRED), break the loop and close stream
+                if status_update in ["PAID", "FAILED", "EXPIRED"]:
                     break
                     
         except asyncio.CancelledError:
