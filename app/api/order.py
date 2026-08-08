@@ -33,23 +33,35 @@ async def place_order(
     Finalize cart selection, snapshot pricing records, and generate a secure 
     live Paystack payment gateway authorization link.
     """
-    # 1. Run our database transaction to freeze the order rows
+    # 1. Run our database transaction to freeze the order rows (or reuse an
+    #    existing unexpired PENDING order to guard against double-checkout)
     new_order = checkout_cart(session, user_id=current_user.id)
-    
-    # 2. Trigger Paystack payment handshake asynchronously
-    payment_data = await initialize_paystack_transaction(
-        email=current_user.email,
-        amount_in_naira=float(new_order.total_amount),
-        order_id=new_order.id
-    )
-    
-    # 💡 FIX: Save the reference directly to the order record so the webhook or fallback can look it up later!
-    if hasattr(new_order, "paystack_reference"):
+
+    # 2. Only hit Paystack if this order doesn't already have a cached
+    #    reference + URL. This covers two cases at once:
+    #    - Double-checkout: reuse the SAME payment link instead of generating
+    #      a second one that would silently invalidate the first.
+    #    - Abandoned tab: a user who closed the Paystack tab without paying
+    #      can re-request /checkout before expiry and get the same link back.
+    if new_order.paystack_reference and new_order.payment_url:
+        payment_url = new_order.payment_url
+        payment_reference = new_order.paystack_reference
+    else:
+        payment_data = await initialize_paystack_transaction(
+            email=current_user.email,
+            amount_in_naira=float(new_order.total_amount),
+            order_id=new_order.id
+        )
+
         new_order.paystack_reference = payment_data["reference"]
+        new_order.payment_url = payment_data["authorization_url"]
         session.add(new_order)
         session.commit()
         session.refresh(new_order)
-    
+
+        payment_url = new_order.payment_url
+        payment_reference = new_order.paystack_reference
+
     # 3. Cast the order data directly into our expanded response format
     return OrderResponse(
         id=new_order.id,
@@ -60,8 +72,8 @@ async def place_order(
         payment_expires_at=new_order.payment_expires_at,
         items=new_order.items,
         # Hand these vital tokens back to your mobile app frontend teammate:
-        payment_url=payment_data["authorization_url"],
-        payment_reference=payment_data["reference"]
+        payment_url=payment_url,
+        payment_reference=payment_reference
     )
 
 
@@ -78,6 +90,77 @@ async def get_order_history(
     )
     orders = session.exec(statement).all()
     return orders
+
+
+@router.get("/stream")
+async def stream_order_updates(
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Maintains a persistent Server-Sent Events (SSE) HTTP connection channel 
+    to push instantaneous execution events back to the active user's device interface.
+
+    NOTE: This route MUST be registered before GET /{order_id} below.
+    Both are single-segment paths under /orders/, so if /{order_id} were
+    registered first, a request to /orders/stream would be captured by the
+    {order_id}: int path converter instead (and rejected with a 422, since
+    "stream" isn't a valid int).
+    """
+    async def event_generator():
+        user_queue = await notification_manager.subscribe(current_user.id)
+        try:
+            while True:
+                try:
+                    update_payload = await asyncio.wait_for(user_queue.get(), timeout=20.0)
+                    yield f"event: order_update\ndata: {json.dumps(update_payload)}\n\n"
+                
+                except asyncio.TimeoutError:
+                    yield ": heartbeat\n\n"
+                    
+        except asyncio.CancelledError:
+            await notification_manager.unsubscribe(current_user.id, user_queue)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@router.get("/{order_id}", response_model=OrderResponse)
+async def get_order_by_id(
+    order_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Fetch a single order by ID, scoped to the authenticated user.
+    Useful for a payment-return page or for resuming an existing
+    PENDING order's cached payment link.
+    """
+    statement = (
+        select(Order)
+        .where(Order.id == order_id)
+        .options(selectinload(Order.items))
+    )
+    order = session.exec(statement).first()
+
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order.user_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Not authorized to view this order",
+        )
+
+    return OrderResponse(
+        id=order.id,
+        user_id=order.user_id,
+        total_amount=order.total_amount,
+        status=order.status,
+        created_at=order.created_at,
+        payment_expires_at=order.payment_expires_at,
+        items=order.items,
+        payment_url=order.payment_url,
+        payment_reference=order.paystack_reference,
+    )
 
 
 @router.post("/{order_id}/cancel", response_model=OrderResponse)
@@ -294,29 +377,6 @@ async def paystack_webhook(
 
     return {"status": "ignored"}
 
-@router.get("/stream")
-async def stream_order_updates(
-    current_user: User = Depends(get_current_user)
-):
-    """
-    Maintains a persistent Server-Sent Events (SSE) HTTP connection channel 
-    to push instantaneous execution events back to the active user's device interface.
-    """
-    async def event_generator():
-        user_queue = await notification_manager.subscribe(current_user.id)
-        try:
-            while True:
-                try:
-                    update_payload = await asyncio.wait_for(user_queue.get(), timeout=20.0)
-                    yield f"event: order_update\ndata: {json.dumps(update_payload)}\n\n"
-                
-                except asyncio.TimeoutError:
-                    yield ": heartbeat\n\n"
-                    
-        except asyncio.CancelledError:
-            await notification_manager.unsubscribe(current_user.id, user_queue)
-
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 @router.get("/{order_id}/stream")
 async def stream_order_status(

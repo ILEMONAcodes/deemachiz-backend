@@ -4,11 +4,13 @@ import urllib.request
 import urllib.error
 import ssl  # 1. Import the built-in ssl module
 
+from app.config import settings
+
 # Your active localtunnel URL
 url = "https://old-houses-drum.loca.lt/orders/webhooks/paystack"
 
-# Your actual test secret key
-secret_key = "sk_test_cadc0e71ff8645a04f575904c14118de7f9d710d"
+# Pulled from .env via settings, not hardcoded
+secret_key = settings.PAYSTACK_SECRET_KEY
 
 # The raw JSON data string Paystack would send
 payload = '{"event": "charge.success", "data": {"reference": "tywzu08knl", "amount": 3000}}'

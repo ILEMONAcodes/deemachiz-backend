@@ -21,6 +21,7 @@ class Order(SQLModel, table=True):
     
 
     paystack_reference: Optional[str] = Field(default=None, index=True)
+    payment_url: Optional[str] = Field(default=None)
     payment_expires_at: Optional[datetime] = Field(default=None, index=True)
     
     total_amount: Decimal = Field(max_digits=10, decimal_places=2)

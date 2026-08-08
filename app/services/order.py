@@ -15,6 +15,20 @@ def checkout_cart(session: Session, user_id: int) -> Order:
     Transforms volatile cart items into an immutable, permanent historical order record.
     Uses atomic transaction logic to safeguard data integrity.
     """
+    # 0. Guard against double-checkout: if this user already has a live
+    #    PENDING order that hasn't expired yet, return it instead of
+    #    creating a second one and double-reserving stock.
+    now = datetime.now(timezone.utc)
+    existing_order_statement = (
+        select(Order)
+        .where(Order.user_id == user_id)
+        .where(Order.status == OrderStatus.PENDING)
+        .where(Order.payment_expires_at > now)
+    )
+    existing_order = session.exec(existing_order_statement).first()
+    if existing_order:
+        return existing_order
+
     # 1. Fetch the user's cart session along with items
     cart = get_or_create_cart(session, user_id)
     if not cart.items:

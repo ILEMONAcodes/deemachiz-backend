@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
 import httpx
+from datetime import datetime, timezone
 from sqlmodel import Session
 from fastapi import logger
 from app.models.order import Order, OrderStatus
@@ -8,6 +8,21 @@ from app.config import settings
 from app.core.events import order_event_manager
 from app.services.order import release_pending_order_reservation
 from app.services.cart import get_or_create_cart
+
+
+def _as_aware_utc(dt: datetime | None) -> datetime | None:
+    """
+    Postgres TIMESTAMP WITHOUT TIME ZONE columns strip tzinfo on read, even
+    though we always write UTC-aware datetimes. This re-attaches UTC so
+    naive values read back from the DB can be safely compared against
+    timezone-aware datetimes like datetime.now(timezone.utc).
+    """
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
 
 async def reconcile_pending_orders(session_factory):
     """
@@ -30,10 +45,8 @@ async def reconcile_pending_orders(session_factory):
             for order in stuck_orders:
 
                 # --- EXPIRY CHECK FIRST ---
-                # If the payment window has passed, expire it outright and free
-                # the stock, regardless of whether a paystack_reference exists
-                # or what Paystack would report for it.
-                if order.payment_expires_at and order.payment_expires_at < now:
+                expires_at = _as_aware_utc(order.payment_expires_at)
+                if expires_at and expires_at < now:
                     released_order = release_pending_order_reservation(
                         session, order_id=order.id, next_status=OrderStatus.EXPIRED
                     )
@@ -42,7 +55,6 @@ async def reconcile_pending_orders(session_factory):
                         await order_event_manager.notify(order.id, "EXPIRED")
                     continue
 
-                # If there's no payment reference generated yet, nothing to verify with Paystack yet
                 if not order.paystack_reference:
                     continue
 

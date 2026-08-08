@@ -10,7 +10,11 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("DATABASE_URL environment variable is missing")
 
-engine = create_engine(DATABASE_URL, echo=True)
+engine = create_engine(
+    DATABASE_URL,
+    echo=True,
+    connect_args={"options": "-c timezone=utc"},
+)
 
 def get_session():
     with Session(engine) as session:
@@ -18,4 +22,3 @@ def get_session():
 
 def init_db():
     SQLModel.metadata.create_all(engine)
-
