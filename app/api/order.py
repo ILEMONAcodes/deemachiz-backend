@@ -303,6 +303,7 @@ async def paystack_webhook(
     if event_type == "charge.success":
         data = event_data.get("data", {})
         reference = data.get("reference")
+        amount_paid_kobo = data.get("amount")
         
         # Look up by the Order ID if you embedded it in Paystack's metadata
         metadata = data.get("metadata") or {}
@@ -322,6 +323,22 @@ async def paystack_webhook(
             if order.status == OrderStatus.PAID:
                 print(f"INFO: Order {order.id} was already marked as PAID. Ignoring duplicate webhook.")
                 return {"status": "success", "message": f"Order {order.id} already processed."}
+            
+
+            # AMOUNT VERIFICATION: confirm what Paystack says was charged
+            # actually matches what this order is worth, before trusting the
+            # event enough to mark it PAID and release the cart.
+            expected_amount_kobo = int(order.total_amount * 100)
+            if amount_paid_kobo is None or amount_paid_kobo != expected_amount_kobo:
+                print(
+                    f"ERROR: Amount mismatch for order {order.id}. "
+                    f"Expected {expected_amount_kobo} kobo, got {amount_paid_kobo} kobo. "
+                    f"Refusing to mark as PAID."
+                )
+                return {
+                    "status": "error",
+                    "message": "Amount mismatch, order not updated.",
+                }
             
             # Update order status to PAID
             order.status = OrderStatus.PAID
