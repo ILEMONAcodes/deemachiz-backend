@@ -1,6 +1,6 @@
 import httpx
 from datetime import datetime, timezone
-from sqlmodel import Session
+from sqlmodel import Session, select
 from fastapi import logger
 from app.models.order import Order, OrderStatus
 from app.models.cart import CartItem
@@ -32,7 +32,7 @@ async def reconcile_pending_orders(session_factory):
     of what Paystack reports (or if no reference was ever generated).
     """
     with session_factory() as session:
-        stuck_orders = session.query(Order).filter(Order.status == OrderStatus.PENDING).all()
+        stuck_orders = session.exec(select(Order).where(Order.status == OrderStatus.PENDING)).all()
 
         if not stuck_orders:
             print("Reconciliation check: No stuck pending orders found.")
@@ -44,20 +44,22 @@ async def reconcile_pending_orders(session_factory):
         async with httpx.AsyncClient() as client:
             for order in stuck_orders:
 
-                # --- EXPIRY CHECK FIRST ---
+                # --- 1. EXPIRY CHECK & MISSING REFERENCE CHECK ---
                 expires_at = _as_aware_utc(order.payment_expires_at)
-                if expires_at and expires_at < now:
+                is_past_due = expires_at is not None and expires_at <= now
+                has_no_reference = not order.paystack_reference
+
+                if is_past_due or has_no_reference:
                     released_order = release_pending_order_reservation(
                         session, order_id=order.id, next_status=OrderStatus.EXPIRED
                     )
                     if released_order:
-                        print(f"Reconciliation: Order #{order.id} expired (payment window elapsed). Stock released.")
+                        reason = "missing reference" if has_no_reference else "payment window elapsed"
+                        print(f"Reconciliation: Order #{order.id} expired ({reason}). Stock released.")
                         await order_event_manager.notify(order.id, "EXPIRED")
                     continue
 
-                if not order.paystack_reference:
-                    continue
-
+                # --- 2. PAYSTACK VERIFICATION FOR VALID PENDING ORDERS ---
                 url = f"https://api.paystack.co/transaction/verify/{order.paystack_reference}"
 
                 try:
@@ -72,7 +74,9 @@ async def reconcile_pending_orders(session_factory):
                             session.commit()
 
                             cart = get_or_create_cart(session, order.user_id)
-                            session.query(CartItem).filter(CartItem.cart_id == cart.id).delete()
+                            items_to_delete = session.exec(select(CartItem).where(CartItem.cart_id == cart.id)).all()
+                            for item in items_to_delete:
+                                session.delete(item)
                             session.commit()
                             print(f"Reconciliation: Recovered successful order #{order.id} and cleared cart.")
 

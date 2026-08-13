@@ -202,7 +202,11 @@ def test_webhook_charge_success_marks_paid_and_does_not_restore_stock(client, se
 
     payload = {
         "event": "charge.success",
-        "data": {"reference": order.paystack_reference, "metadata": {"order_id": order.id}},
+        "data": {
+            "reference": order.paystack_reference,
+            "amount": int(order.total_amount * 100),  # must match for the amount-verification check to pass
+            "metadata": {"order_id": order.id},
+        },
     }
     resp = _signed_webhook_request(client, payload)
 
@@ -211,6 +215,34 @@ def test_webhook_charge_success_marks_paid_and_does_not_restore_stock(client, se
     session.refresh(product)
     assert order.status == OrderStatus.PAID
     assert product.stock_quantity == 5  # correctly NOT restored on success
+
+
+def test_webhook_charge_success_amount_mismatch_is_rejected(client, session):
+    """
+    If Paystack reports an amount that doesn't match the order's total,
+    the order must NOT be marked PAID, even with a valid signature.
+    """
+    user = make_user(session)
+    product = make_product(session, stock=10)
+    order = make_pending_order(session, user_id=user.id, product=product, quantity=5)
+
+    payload = {
+        "event": "charge.success",
+        "data": {
+            "reference": order.paystack_reference,
+            "amount": 100,  # deliberately wrong - way less than the real total
+            "metadata": {"order_id": order.id},
+        },
+    }
+    resp = _signed_webhook_request(client, payload)
+
+    assert resp.status_code == 200  # Paystack still gets a 200 so it doesn't retry forever
+    assert resp.json()["status"] == "error"
+
+    session.refresh(order)
+    session.refresh(product)
+    assert order.status == OrderStatus.PENDING  # NOT marked paid
+    assert product.stock_quantity == 5  
 
 
 # ---------------------------------------------------------------------------

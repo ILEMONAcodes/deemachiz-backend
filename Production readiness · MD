@@ -1,0 +1,114 @@
+# DEEMACHIZ BEDDINGS — Production Readiness Checklist
+
+Last updated: 2026-08-13
+Branch: `feature/backend-order-api`
+
+This tracks what's been verified working vs. what's still open before this
+backend should be considered ready for real customers and real money.
+
+---
+
+## ✅ Done — Core transaction correctness (verified by automated tests)
+
+- [x] `requirements.txt` corrected (PyJWT, pwdlib, httpx, pydantic-settings, email-validator)
+- [x] JWT secret moved out of code into `.env` via `app/config.py` Settings, rotated
+- [x] Stock reservation release wired into all 4 order-termination paths:
+      cancel endpoint, webhook `charge.failed`, reconciliation failed/abandoned,
+      admin `update_order_status`
+- [x] `cart_id == user_id` reconciliation bug fixed (regression-tested with
+      cart.id deliberately != user.id)
+- [x] Expiry sweep added for orders past `payment_expires_at`, including
+      orders with no `paystack_reference` at all
+- [x] Postgres session timezone fixed via `connect_args={"options": "-c timezone=utc"}`
+      in both prod and test engines — fixes naive/aware datetime comparison bugs
+- [x] CORS middleware added
+- [x] Double-checkout guard — reuses existing unexpired PENDING order instead
+      of creating duplicates and double-reserving stock
+- [x] `payment_url` cached on Order model + migration, so a lost/reopened
+      checkout returns the same payment link instead of invalidating it
+- [x] `GET /orders/{order_id}` endpoint added, with correct route ordering
+      (`/stream` before `/{order_id}` to avoid wildcard shadowing)
+- [x] Webhook amount verification (`data.amount` in kobo vs `order.total_amount * 100`)
+- [x] Hardcoded Paystack test key removed from `test_webhook.py`, rotated in
+      Paystack dashboard (old key was already in git history — rotation was
+      the correct fix rather than history rewriting, since it's a test-mode key)
+- [x] `session.query()` → `session.exec()` cleanup in `reconciliation.py`
+- [x] 14-test pytest suite covering the full order/stock lifecycle
+      (`tests/conftest.py`, `tests/test_stock_release.py`)
+
+---
+
+## 🟡 Near-term — should do before real launch
+
+- [ ] **Pagination on `GET /orders`** — currently returns every order for a
+      user with no limit; will degrade for long-time customers
+- [ ] **Retry-payment UX** — confirm frontend actually re-hits `/orders/checkout`
+      to resume a PENDING order (backend supports this now via payment_url
+      caching, but nothing has exercised it end-to-end yet)
+- [ ] **`TIMESTAMP` → `TIMESTAMPTZ` migration** — current fix works at the
+      connection level (session timezone forced to UTC); the textbook-correct
+      fix is migrating `created_at`, `updated_at`, `payment_expires_at` columns
+      to store timezone info natively
+- [ ] **Test coverage gaps** — auth (register/login/token expiry), cart
+      operations, and product CRUD have zero automated tests; only the
+      order/stock lifecycle is covered
+- [ ] **End-to-end happy-path test** — checkout → Paystack init → webhook →
+      PAID → cart cleared, as a single integration test (current tests
+      correctly isolate stock-release logic but don't exercise the full flow)
+- [ ] **Structured logging** — replace `print()` statements throughout
+      (`app/api/order.py`, `reconciliation.py`, `tasks.py`) with Python's
+      `logging` module; `print()` doesn't integrate with most log aggregators
+      and can't be filtered by severity
+- [ ] **Rate limiting on `/orders/checkout` and `/orders/webhooks/paystack`**
+      — only `/auth/login` currently has slowapi rate limiting
+- [ ] **Admin user creation path** — no way to create an admin except manually
+      editing the `role` column in Postgres; fine for one dev, not for a real
+      ops process
+- [ ] **Pin dependency versions** in `requirements.txt` — currently unpinned,
+      risking silent breaking changes on a future `pip install`
+- [ ] **Health check endpoint** (`/health` or `/healthz`) — needed for load
+      balancers / uptime monitors
+- [ ] **`echo=True` on the SQLAlchemy engine** (`app/db.py`) — fine for dev,
+      should be conditional on an environment flag before production (noisy
+      + minor info-leak risk in logs)
+
+---
+
+## 🔵 Operational / infrastructure — outside the codebase
+
+- [ ] **Deployment target decided** — nothing here has touched actual hosting
+      (Railway / Render / a VPS / Docker / etc.)
+- [ ] **Real domain + HTTPS/TLS** termination
+- [ ] **Switch from Paystack test key to live key** — everything so far has
+      been tested in Paystack test mode only
+- [ ] **Postgres backup strategy** — none currently in place
+- [ ] **Monitoring/alerting** — e.g. if the reconciliation background task
+      (`start_reconciliation_scheduler`) starts silently failing every cycle,
+      nobody currently gets notified; it just logs and keeps looping
+- [ ] **Security headers** (HSTS, CSP, etc.) — usually handled at a reverse
+      proxy/CDN layer (nginx, Cloudflare) rather than in FastAPI directly;
+      confirm this layer exists in the actual deploy setup
+- [ ] **Terms of service / privacy policy / refund policy** — required for
+      an actual store taking real payments from real customers in Nigeria
+
+---
+
+## ⚪ Polish — low priority, cosmetic
+
+- [ ] Remaining `PydanticDeprecatedSince20` warnings — several schemas use
+      class-based `class Config:` instead of `model_config = ConfigDict(...)`
+      (Pydantic v2 style preference; not urgent, will matter more if/when
+      upgrading to Pydantic v3)
+- [ ] Unused `from fastapi import logger` import in `reconciliation.py`
+- [ ] `app/core/config.py` is an empty, unused duplicate of `app/config.py` —
+      worth deleting to avoid future confusion about which one to import from
+
+---
+
+## How to use this file
+
+Check items off as they're completed. When picking what to work on next,
+prioritize top-to-bottom within a section before moving to the next section —
+🟡 items protect against real user-facing pain, 🔵 items are what stands
+between "runs on my machine" and "runs for actual customers," and ⚪ items
+can wait indefinitely without real cost.
