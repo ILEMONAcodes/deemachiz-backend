@@ -2,6 +2,7 @@ from pydantic import BaseModel, EmailStr
 from datetime import datetime
 from typing import Optional
 
+
 class UserCreate(BaseModel):
     email: EmailStr
     full_name: str
@@ -28,6 +29,7 @@ class UserLogin(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: str
+  
 
 class TokenData(BaseModel):
   user_id: Optional[str]=None
