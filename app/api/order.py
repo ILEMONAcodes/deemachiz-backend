@@ -8,9 +8,9 @@ from app.models.order import Order, OrderStatus
 from app.config import settings
 from app.services.cart import get_or_create_cart
 from app.models.user import User
-from app.schemas.order import OrderResponse, OrderStatusUpdate
+from app.schemas.order import OrderResponse, OrderStatusUpdate, DirectCheckoutRequest
 from app.services.auth import get_current_user, get_current_admin
-from app.services.order import checkout_cart, release_pending_order_reservation
+from app.services.order import checkout_cart, checkout_direct, release_pending_order_reservation
 from app.services.payment import initialize_paystack_transaction
 from app.services.notification import notification_manager
 import json
@@ -75,6 +75,93 @@ async def place_order(
         payment_url=payment_url,
         payment_reference=payment_reference
     )
+
+
+
+@router.post(
+    "/checkout-direct",
+    response_model=OrderResponse,
+    status_code=status.HTTP_201_CREATED
+)
+async def direct_checkout(
+    checkout_data: DirectCheckoutRequest,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Buy Now endpoint.
+
+    Creates an order for exactly one product without
+    using or modifying the user's shopping cart.
+    """
+
+   
+    # 1. Create the direct order
+   
+
+    new_order = checkout_direct(
+        session=session,
+        user_id=current_user.id,
+        product_id=checkout_data.product_id,
+        quantity=checkout_data.quantity,
+    )
+
+   
+    # 2. Reuse existing Paystack payment if available
+   
+
+    if (
+        new_order.paystack_reference
+        and new_order.payment_url
+    ):
+        payment_url = new_order.payment_url
+        payment_reference = new_order.paystack_reference
+
+    else:
+
+       
+        # 3. Initialize Paystack
+       
+
+        payment_data = await initialize_paystack_transaction(
+            email=current_user.email,
+            amount_in_naira=float(new_order.total_amount),
+            order_id=new_order.id,
+        )
+
+        new_order.paystack_reference = payment_data[
+            "reference"
+        ]
+
+        new_order.payment_url = payment_data[
+            "authorization_url"
+        ]
+
+        session.add(new_order)
+
+        session.commit()
+
+        session.refresh(new_order)
+
+        payment_url = new_order.payment_url
+        payment_reference = new_order.paystack_reference
+
+   
+    # 4. Return order + payment information
+   
+
+    return OrderResponse(
+        id=new_order.id,
+        user_id=new_order.user_id,
+        total_amount=new_order.total_amount,
+        status=new_order.status,
+        created_at=new_order.created_at,
+        payment_expires_at=new_order.payment_expires_at,
+        items=new_order.items,
+        payment_url=payment_url,
+        payment_reference=payment_reference,
+    )
+
 
 
 @router.get("", response_model=list[OrderResponse])

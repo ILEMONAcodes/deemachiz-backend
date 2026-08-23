@@ -2,8 +2,8 @@ from pydantic import BaseModel
 from datetime import datetime
 from typing import List, Optional
 from decimal import Decimal
-from app.models.order import OrderStatus
 
+from app.models.order import OrderStatus
 
 
 class OrderItemResponse(BaseModel):
@@ -16,6 +16,7 @@ class OrderItemResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
 class OrderResponse(BaseModel):
     id: int
     user_id: int
@@ -25,14 +26,17 @@ class OrderResponse(BaseModel):
     payment_expires_at: Optional[datetime] = None
     items: List[OrderItemResponse]
 
-
     payment_url: Optional[str] = None
     payment_reference: Optional[str] = None
-
-
 
     class Config:
         from_attributes = True
 
+
 class OrderStatusUpdate(BaseModel):
     status: OrderStatus
+
+
+class DirectCheckoutRequest(BaseModel):
+    product_id: int
+    quantity: int = 1

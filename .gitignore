@@ -7,5 +7,6 @@ instance/
 .pytest_cache/
 .vscode/
 *.db
+.next/
 
 
