@@ -11,3 +11,4 @@ alembic
 httpx
 pydantic-settings
 email-validator
+python-multipart
