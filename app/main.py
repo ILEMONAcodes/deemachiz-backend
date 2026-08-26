@@ -47,7 +47,8 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:3000",   # e.g. Next.js
+        "https://deemachiz-frontend.vercel.app",
+        "https://deemachiz-frontend-git-main-ilemonas-projects.vercel.app", 
     ],
     allow_credentials=True,
     allow_methods=["*"],
